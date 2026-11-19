@@ -1,0 +1,16 @@
+main.c:70:17:get_time	8	static
+main.c:75:13:logTimestamp	88	static
+main.c:100:13:flushUartLog	4	static
+main.c:109:13:toggleLed500ms	8	static
+main.c:115:13:toggleLed1000ms	8	static
+main.c:121:13:toggleLed1500ms	8	static
+main.c:127:13:toggleLed2000ms	8	static
+main.c:133:13:toggleLed2500ms	8	static
+main.c:139:13:scheduleLedTasks	16	static
+main.c:170:5:main	8	static
+main.c:225:6:SystemClock_Config	72	static
+main.c:261:13:MX_TIM2_Init	32	static
+main.c:306:13:MX_USART1_UART_Init	8	static
+main.c:339:13:MX_GPIO_Init	32	static
+main.c:362:6:HAL_TIM_PeriodElapsedCallback	16	static
+main.c:375:6:Error_Handler	4	static,ignoring_inline_asm
