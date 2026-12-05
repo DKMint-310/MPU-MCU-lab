@@ -1414,7 +1414,7 @@ void uart_communication_fsm(LabCommand command, UART_HandleTypeDef *uart,
  80007fe:	6878      	ldr	r0, [r7, #4]
  8000800:	f000 fb5a 	bl	8000eb8 <HAL_ADC_GetValue>
  8000804:	6178      	str	r0, [r7, #20]
-    int length = snprintf(response, sizeof response, "!ADC=%lu#", value);
+    int length = snprintf(response, sizeof response, "!ADC=%lu#\r\n", value);
  8000806:	697b      	ldr	r3, [r7, #20]
  8000808:	4a1d      	ldr	r2, [pc, #116]	; (8000880 <uart_communication_fsm+0xac>)
  800080a:	2114      	movs	r1, #20

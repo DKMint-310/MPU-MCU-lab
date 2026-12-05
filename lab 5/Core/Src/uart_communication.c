@@ -26,7 +26,7 @@ void uart_communication_fsm(LabCommand command, UART_HandleTypeDef *uart,
     }
 
     unsigned long value = HAL_ADC_GetValue(adc);
-    int length = snprintf(response, sizeof response, "!ADC=%lu#", value);
+    int length = snprintf(response, sizeof response, "!ADC=%lu#\r\n", value);
     if (length <= 0 || (size_t)length >= sizeof response)
     {
       return;

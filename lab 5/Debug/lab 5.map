@@ -2952,9 +2952,8 @@ LOAD c:/st/stm32cubeide_1.7.0/stm32cubeide/plugins/com.st.stm32cube.ide.mcu.exte
  *(.rodata)
  .rodata        0x00000000080039bc        0x7 ./Core/Src/command_parser.o
  *fill*         0x00000000080039c3        0x1 
- .rodata        0x00000000080039c4        0xa ./Core/Src/uart_communication.o
+ .rodata        0x00000000080039c4        0xc ./Core/Src/uart_communication.o
  *(.rodata*)
- *fill*         0x00000000080039ce        0x2 
  .rodata.AHBPrescTable
                 0x00000000080039d0       0x10 ./Core/Src/system_stm32f1xx.o
                 0x00000000080039d0                AHBPrescTable
