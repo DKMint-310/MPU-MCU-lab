@@ -1465,11 +1465,11 @@ void uart_communication_fsm(LabCommand command, UART_HandleTypeDef *uart,
  800084a:	f640 32b7 	movw	r2, #2999	; 0xbb7
  800084e:	4293      	cmp	r3, r2
  8000850:	d910      	bls.n	8000874 <uart_communication_fsm+0xa0>
+    {
       return;
     }
   }
 
-  /* Keep the same ADC response until the terminal acknowledges it. */
   HAL_UART_Transmit(uart, (const uint8_t *)response, responseLength, 50U);
  8000852:	4b0d      	ldr	r3, [pc, #52]	; (8000888 <uart_communication_fsm+0xb4>)
  8000854:	881a      	ldrh	r2, [r3, #0]

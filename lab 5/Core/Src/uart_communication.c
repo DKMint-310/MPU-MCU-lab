@@ -47,7 +47,6 @@ void uart_communication_fsm(LabCommand command, UART_HandleTypeDef *uart,
     }
   }
 
-  /* Keep the same ADC response until the terminal acknowledges it. */
   HAL_UART_Transmit(uart, (const uint8_t *)response, responseLength, 50U);
   sentAt = HAL_GetTick();
 }

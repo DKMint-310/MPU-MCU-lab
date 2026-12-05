@@ -1,0 +1,267 @@
+\documentclass[oneside,final]{hcmut-report}
+\usepackage{codespace}
+
+% Encodings & symbols
+\usepackage{gensymb,textcomp}
+
+% Tables & layout
+\usepackage{array,tabularx}
+\usepackage{enumitem}
+\usepackage{caption,float}
+
+% Code listing style matching Lab 4 report
+\lstset{
+  frame=none,
+  backgroundcolor=\color{codebackground},
+  basicstyle=\small\ttfamily\color{black},
+  identifierstyle=\color{black},
+  keywordstyle=\color{black},
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{black},
+  numbers=left,
+  firstnumber=1,
+  numberstyle=\tiny\ttfamily\color{black},
+  numbersep=8pt,
+  xleftmargin=12pt,
+  framexleftmargin=12pt,
+  aboveskip=8pt,
+  belowskip=8pt,
+  breaklines=true,
+  showstringspaces=false,
+  tabsize=2
+}
+
+% Consistent left-aligned header on all body pages
+\fancyhead[L]{%
+  \bfseries
+  \begin{tabular}{rl}
+    \begin{picture}(25pt,15pt)
+      \put(0,-8pt){\includegraphics[width=20pt]{graphics/hcmut.png}}
+    \end{picture}
+    \begin{tabular}{l}
+      \ttfamily Ho Chi Minh City University of Technology \\
+      \ttfamily Faculty of Computer Science and Engineering \\
+    \end{tabular}
+  \end{tabular}
+}
+\fancyhead[R]{}
+\fancyfoot[C]{\thepage}
+
+% Cover page configuration
+\coursename{Microprocessors-Microcontrollers}
+\reporttype{Lab Report}
+\title{Lab 5}
+\advisor{& Phan Văn Sỹ &}
+\stuname{%
+  & Vũ Đức Minh & 2452774 \\
+  Class: & CC01 &%
+}
+\reporttime{December 2026}
+
+\begin{document}
+\coverpage%
+
+\tableofcontents
+\clearpage
+
+\section{Problem}
+This lab implements an interrupt-driven UART communication protocol and ADC sensor reading on an STM32F103C6 microcontroller communicating with a simulated virtual terminal. The terminal sends \texttt{!RST\#} to request a measurement; the microcontroller samples \texttt{ADC1} channel 0 and replies with \texttt{!ADC=<value>\#}. The terminal confirms reception by sending \texttt{!OK\#}. If no acknowledgement arrives within 3 seconds, the microcontroller retransmits the exact same packet until \texttt{!OK\#} is received. An LED on \texttt{PA5} toggles every 500~ms as a status indicator.
+
+\subsection{System configuration}
+The project targets \texttt{STM32F103C6Tx} with an 8~MHz HSI system clock. In Proteus, the virtual terminal connects to \texttt{USART2}, a 1~k$\Omega$ potentiometer (\texttt{RV2}) feeds an op-amp voltage follower wired to \texttt{PA0}, and a status LED (\texttt{D2}) connects to \texttt{PA5}.
+
+\begin{table}[H]
+  \centering
+  \begin{tabularx}{\linewidth}{l l X}
+    \toprule
+    \textbf{Peripheral} & \textbf{Pin / Setting} & \textbf{Purpose} \\
+    \midrule
+    \texttt{USART2} & \texttt{PA2} (TX), \texttt{PA3} (RX) & Asynchronous UART at 9600 baud, 8 data bits, no parity, 1 stop bit \\
+    \texttt{NVIC} & \texttt{USART2\_IRQn} (priority 0) & Interrupt-driven single-byte UART reception \\
+    \texttt{ADC1} & \texttt{PA0} (\texttt{ADC\_CHANNEL\_0}) & Continuous conversion, software start, right-aligned 12-bit result (\texttt{0..4095}) \\
+    \texttt{GPIOA} & \texttt{PA5} (\texttt{GPIO\_MODE\_OUTPUT\_PP}) & Push-pull output for 500~ms non-blocking LED blinky \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Although the lab manual refers to a 13-bit ADC with full scale 4096, the \texttt{STM32F103C6} hardware ADC provides 12-bit resolution (\texttt{0} to \texttt{4095}).
+
+\subsection{UART reception and buffering}
+To keep the interrupt service routine minimal, \texttt{HAL\_UART\_RxCpltCallback()} pushes each received byte into a 32-byte circular ring buffer (\texttt{rxBuffer}) and immediately re-arms \texttt{HAL\_UART\_Receive\_IT()}. One slot distinguishes full from empty, allowing up to 31 unread bytes. \texttt{HAL\_UART\_ErrorCallback()} clears overrun (\texttt{ORE}) errors and restarts interrupt reception if needed.
+
+\begin{lstlisting}[language=C]
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance != USART2)
+  {
+    return;
+  }
+
+  uint8_t nextWrite = (rxWrite + 1U) % UART_RX_BUFFER_SIZE;
+  if (nextWrite != rxRead)
+  {
+    rxBuffer[rxWrite] = rxByte;
+    rxWrite = nextWrite;
+  }
+
+  HAL_UART_Receive_IT(huart, &rxByte, 1U);
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2 && huart->RxState == HAL_UART_STATE_READY)
+  {
+    __HAL_UART_CLEAR_OREFLAG(huart);
+    HAL_UART_Receive_IT(huart, &rxByte, 1U);
+  }
+}
+\end{lstlisting}
+
+\subsection{Command parser FSM}
+The command parser is implemented in \texttt{command\_parser.h} and \texttt{command\_parser.c}. It exposes the \texttt{LabCommand} enumeration and \texttt{command\_parser\_fsm(uint8\_t byte)}, which processes one byte at a time from \texttt{rxBuffer}.
+
+\begin{lstlisting}[language=C]
+typedef enum
+{
+  COMMAND_NONE,
+  COMMAND_RST,
+  COMMAND_OK
+} LabCommand;
+\end{lstlisting}
+
+Whenever \texttt{'!'} arrives, the parser starts (or restarts) a frame with \texttt{length = 0U} and \texttt{reading = 1U}, recovering cleanly from incomplete prefixes such as \texttt{!abc!RST\#}. Up to 3 payload bytes are stored in \texttt{command}; longer payloads reset \texttt{reading = 0U}. When \texttt{'\#'} closes a frame, \texttt{memcmp()} checks for \texttt{"RST"} or \texttt{"OK"}.
+
+\begin{lstlisting}[language=C]
+LabCommand command_parser_fsm(uint8_t byte)
+{
+  static char command[3];
+  static uint8_t length;
+  static uint8_t reading;
+
+  if (byte == '!')
+  {
+    length = 0U;
+    reading = 1U;
+  }
+  else if (reading && byte == '#')
+  {
+    reading = 0U;
+    if (length == 3U && memcmp(command, "RST", 3U) == 0)
+    {
+      return COMMAND_RST;
+    }
+    if (length == 2U && memcmp(command, "OK", 2U) == 0)
+    {
+      return COMMAND_OK;
+    }
+  }
+  else if (reading)
+  {
+    if (length < sizeof command)
+    {
+      command[length++] = (char)byte;
+    }
+    else
+    {
+      reading = 0U;
+    }
+  }
+
+  return COMMAND_NONE;
+}
+\end{lstlisting}
+
+\subsection{UART communication FSM}
+The protocol controller in \texttt{uart\_communication.h} and \texttt{uart\_communication.c} operates with two states: \texttt{WAIT\_REQUEST} and \texttt{WAIT\_ACK}. In \texttt{WAIT\_REQUEST}, receiving \texttt{COMMAND\_RST} polls \texttt{ADC1}, reads \texttt{HAL\_ADC\_GetValue(adc)}, formats \texttt{!ADC=\%lu\#\textbackslash r\textbackslash n} into \texttt{response} (ending each packet with CRLF for clean terminal display), transitions to \texttt{WAIT\_ACK}, transmits the packet, and records \texttt{sentAt}.
+
+In \texttt{WAIT\_ACK}, receiving \texttt{COMMAND\_OK} returns the FSM to \texttt{WAIT\_REQUEST}. Otherwise, once \texttt{HAL\_GetTick() - sentAt >= ACK\_TIMEOUT\_MS} (\texttt{3000U}~ms), the same saved \texttt{response} buffer is retransmitted without re-sampling the ADC, preserving the previous packet value as required. Unsigned subtraction ensures correct timing across 32-bit tick wraparound.
+
+\begin{lstlisting}[language=C]
+#define ACK_TIMEOUT_MS 3000U
+
+typedef enum
+{
+  WAIT_REQUEST,
+  WAIT_ACK
+} CommunicationState;
+
+void uart_communication_fsm(LabCommand command, UART_HandleTypeDef *uart,
+                            ADC_HandleTypeDef *adc)
+{
+  static CommunicationState state = WAIT_REQUEST;
+  static char response[20];
+  static uint16_t responseLength;
+  static uint32_t sentAt;
+
+  if (state == WAIT_REQUEST)
+  {
+    if (command != COMMAND_RST || HAL_ADC_PollForConversion(adc, 10U) != HAL_OK)
+    {
+      return;
+    }
+
+    unsigned long value = HAL_ADC_GetValue(adc);
+    int length = snprintf(response, sizeof response, "!ADC=%lu#\r\n", value);
+    if (length <= 0 || (size_t)length >= sizeof response)
+    {
+      return;
+    }
+    responseLength = (uint16_t)length;
+    state = WAIT_ACK;
+  }
+  else
+  {
+    if (command == COMMAND_OK)
+    {
+      state = WAIT_REQUEST;
+      return;
+    }
+    if (HAL_GetTick() - sentAt < ACK_TIMEOUT_MS)
+    {
+      return;
+    }
+  }
+
+  /* Keep the same ADC response until the terminal acknowledges it. */
+  HAL_UART_Transmit(uart, (const uint8_t *)response, responseLength, 50U);
+  sentAt = HAL_GetTick();
+}
+\end{lstlisting}
+
+\subsection{Main program}
+After peripheral initialization, \texttt{main()} records \texttt{lastBlinkAt}, starts continuous conversion on \texttt{ADC1}, and enables 1-byte interrupt reception on \texttt{USART2}. Inside \texttt{while (1)}, \texttt{PA5} is toggled every \texttt{500U}~ms using \texttt{HAL\_GetTick()} rather than \texttt{HAL\_Delay()}, ensuring that UART parsing and the 3~s retransmission timer are never blocked.
+
+\begin{lstlisting}[language=C]
+uint32_t lastBlinkAt = HAL_GetTick();
+if (HAL_ADC_Start(&hadc1) != HAL_OK ||
+    HAL_UART_Receive_IT(&huart2, &rxByte, 1U) != HAL_OK)
+{
+  Error_Handler();
+}
+
+while (1)
+{
+  if (HAL_GetTick() - lastBlinkAt >= LED_BLINK_INTERVAL_MS)
+  {
+    HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
+    lastBlinkAt = HAL_GetTick();
+  }
+
+  while (rxRead != rxWrite)
+  {
+    uint8_t byte = rxBuffer[rxRead];
+    rxRead = (rxRead + 1U) % UART_RX_BUFFER_SIZE;
+    LabCommand command = command_parser_fsm(byte);
+    if (command != COMMAND_NONE)
+    {
+      uart_communication_fsm(command, &huart2, &hadc1);
+    }
+  }
+  uart_communication_fsm(COMMAND_NONE, &huart2, &hadc1);
+}
+\end{lstlisting}
+
+\section*{Reference}
+GitHub: \url{https://github.com/DKMint-310/MPU-MCU-lab}
+
+\end{document}
